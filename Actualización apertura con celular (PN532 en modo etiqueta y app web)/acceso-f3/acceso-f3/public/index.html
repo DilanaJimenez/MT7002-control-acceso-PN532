@@ -1,0 +1,306 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <meta name="theme-color" content="#13235B">
+  <meta name="referrer" content="no-referrer">
+  <meta name="robots" content="noindex">
+  <title>Acceso F3 | Ingeniería Mecatrónica</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='9' fill='%2313235B'/%3E%3Cpath d='M10 26V10a6 6 0 0 1 12 0v16' fill='none' stroke='%236C4DFF' stroke-width='3'/%3E%3Ccircle cx='19' cy='18' r='1.8' fill='%2319C3A3'/%3E%3C/svg%3E">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:ital,wght@0,400;0,700;1,400&family=Bricolage+Grotesque:opsz,wght@12..96,600;12..96,800&display=swap">
+  <link rel="stylesheet" href="/css/estilos.css">
+  <script type="module" src="/js/app.js"></script>
+</head>
+<body>
+  <a class="saltar" href="#principal">Saltar al contenido</a>
+
+  <header class="barra">
+    <a class="marca" href="/" data-ruta>
+      <svg class="marca__icono" viewBox="0 0 32 32" aria-hidden="true">
+        <rect width="32" height="32" rx="9" />
+        <path d="M10 26V10a6 6 0 0 1 12 0v16" />
+        <circle cx="19" cy="18" r="1.8" />
+      </svg>
+      <span class="marca__texto">Acceso F3<small>Ingeniería Mecatrónica, TEC</small></span>
+    </a>
+    <nav class="barra__nav" aria-label="Principal">
+      <a href="/" data-ruta data-solo="sesion">Mi cuenta</a>
+      <a href="/admin" data-ruta data-solo="admin">Administración</a>
+      <a href="/soporte" data-ruta>Soporte</a>
+    </nav>
+  </header>
+
+  <main id="principal" tabindex="-1">
+
+    <!-- Aviso global (errores y confirmaciones) -->
+    <div id="aviso" class="aviso" role="status" aria-live="polite" hidden></div>
+
+    <!-- ====== Cargando ====== -->
+    <section id="vista-cargando" class="vista vista--centro">
+      <div class="cargador" aria-hidden="true"></div>
+      <p>Cargando…</p>
+    </section>
+
+    <!-- ====== Puerta (llegada desde el lector NFC) ====== -->
+    <section id="vista-puerta" class="vista" hidden aria-labelledby="puerta-titulo">
+      <div class="puerta-escena">
+        <div id="puerta" class="puerta puerta--lista" aria-hidden="true">
+          <div class="puerta__marco">
+            <div class="puerta__hoja">
+              <span class="puerta__numero" id="puerta-numero">F3</span>
+              <span class="puerta__manija"></span>
+            </div>
+          </div>
+          <span class="puerta__onda"></span>
+        </div>
+      </div>
+
+      <h1 id="puerta-titulo" class="titulo">Laboratorio F3</h1>
+      <p id="puerta-estado" class="puerta-estado" aria-live="assertive">Hola. Tocá el botón para abrir la puerta.</p>
+
+      <button id="btn-abrir" class="boton boton--grande" type="button">Abrir puerta</button>
+      <p class="nota" id="puerta-nota">El enlace del lector sirve una sola vez y vence en 2 minutos.</p>
+      <a class="enlace-secundario" href="/" data-ruta>Ver mis ingresos</a>
+    </section>
+
+    <!-- ====== Inicio de sesión ====== -->
+    <section id="vista-login" class="vista" hidden aria-labelledby="login-titulo">
+      <h1 id="login-titulo" class="titulo">Iniciá sesión</h1>
+      <p class="intro" id="login-intro">Usá tu correo del TEC y la contraseña que elegiste al registrarte.</p>
+
+      <form id="form-login" class="formulario" method="post" action="/" novalidate autocomplete="on">
+        <div class="campo">
+          <label for="login-correo">Correo institucional</label>
+          <input id="login-correo" name="email" type="email" inputmode="email"
+                 autocomplete="username" autocapitalize="none" spellcheck="false" required
+                 placeholder="usuario@estudiantec.cr">
+        </div>
+        <div class="campo">
+          <label for="login-clave">Contraseña</label>
+          <div class="campo__clave">
+            <input id="login-clave" name="password" type="password" autocomplete="current-password" required minlength="8">
+            <button type="button" class="ver-clave" data-objetivo="login-clave" aria-pressed="false">Mostrar</button>
+          </div>
+        </div>
+        <button class="boton" type="submit">Iniciar sesión</button>
+        <button id="btn-olvide" class="enlace-boton" type="button">Olvidé mi contraseña</button>
+      </form>
+
+      <div class="separador"><span>¿Primera vez?</span></div>
+      <a class="boton boton--contorno" href="/registro" data-ruta>Crear mi cuenta</a>
+    </section>
+
+    <!-- ====== Registro ====== -->
+    <section id="vista-registro" class="vista" hidden aria-labelledby="registro-titulo">
+      <h1 id="registro-titulo" class="titulo">Crear mi cuenta</h1>
+      <p class="intro" id="registro-intro">Este registro se hace una sola vez. Después solo vas a necesitar tu correo y contraseña.</p>
+
+      <form id="form-registro" class="formulario" method="post" action="/" novalidate autocomplete="on">
+        <div class="campo">
+          <label for="reg-nombre">Nombre completo</label>
+          <input id="reg-nombre" name="name" type="text" autocomplete="name" required minlength="5" maxlength="100">
+        </div>
+        <div class="campo">
+          <label for="reg-carrera">Carrera o instancia</label>
+          <input id="reg-carrera" name="organization" type="text" list="lista-carreras" autocomplete="organization" required minlength="2" maxlength="80">
+          <datalist id="lista-carreras">
+            <option value="Ingeniería Mecatrónica">
+            <option value="Ingeniería Electrónica">
+            <option value="Ingeniería en Computadores">
+            <option value="Ingeniería en Computación">
+            <option value="Escuela de Ingeniería Mecatrónica (docente)">
+            <option value="Escuela de Ingeniería Mecatrónica (administrativo)">
+          </datalist>
+          <p class="ayuda">Si no aparece, escribila.</p>
+        </div>
+        <div class="campo">
+          <label for="reg-carne">Carné</label>
+          <input id="reg-carne" name="carne" type="text" inputmode="numeric" pattern="[0-9]{7,12}" required maxlength="12" autocomplete="off">
+          <p class="ayuda">Solo números, por ejemplo 2021012345.</p>
+        </div>
+        <div class="campo" id="campo-reg-correo">
+          <label for="reg-correo">Correo institucional</label>
+          <input id="reg-correo" name="email" type="email" inputmode="email" autocomplete="username"
+                 autocapitalize="none" spellcheck="false" required placeholder="usuario@estudiantec.cr">
+          <p class="ayuda">Debe terminar en @estudiantec.cr o @itcr.ac.cr.</p>
+        </div>
+        <div class="campo" id="campo-reg-clave">
+          <label for="reg-clave">Contraseña</label>
+          <div class="campo__clave">
+            <input id="reg-clave" name="new-password" type="password" autocomplete="new-password" required minlength="8">
+            <button type="button" class="ver-clave" data-objetivo="reg-clave" aria-pressed="false">Mostrar</button>
+          </div>
+          <p class="ayuda">Mínimo 8 caracteres, con letras y números.</p>
+        </div>
+        <div class="campo" id="campo-reg-clave2">
+          <label for="reg-clave2">Repetí la contraseña</label>
+          <input id="reg-clave2" name="confirm-password" type="password" autocomplete="new-password" required minlength="8">
+        </div>
+        <label class="casilla">
+          <input id="reg-acepto" type="checkbox" required>
+          <span>Acepto que mi nombre, carné, carrera y la fecha y hora de cada ingreso al laboratorio se guarden para el control de acceso.</span>
+        </label>
+        <button class="boton" type="submit" id="btn-registrar">Crear mi cuenta</button>
+      </form>
+
+      <p class="nota" id="registro-volver">¿Ya tenés cuenta? <a href="/login" data-ruta>Iniciá sesión</a></p>
+    </section>
+
+    <!-- ====== Verificar correo ====== -->
+    <section id="vista-verificar" class="vista" hidden aria-labelledby="verificar-titulo">
+      <h1 id="verificar-titulo" class="titulo">Confirmá tu correo</h1>
+      <p class="intro">Te enviamos un enlace a <strong id="verificar-correo"></strong>. Abrilo para activar tu cuenta y luego volvé aquí.</p>
+      <p class="nota">Si no lo ves, revisá la carpeta de correo no deseado de Outlook.</p>
+      <button id="btn-ya-verifique" class="boton" type="button">Ya confirmé mi correo</button>
+      <button id="btn-reenviar" class="boton boton--contorno" type="button">Reenviar el correo</button>
+      <button class="enlace-boton" type="button" data-accion="salir">Usar otra cuenta</button>
+    </section>
+
+    <!-- ====== Mi cuenta ====== -->
+    <section id="vista-cuenta" class="vista" hidden aria-labelledby="cuenta-titulo">
+      <h1 id="cuenta-titulo" class="titulo">Hola, <span id="cuenta-nombre"></span></h1>
+      <dl class="ficha">
+        <div><dt>Carné</dt><dd id="cuenta-carne"></dd></div>
+        <div><dt>Carrera o instancia</dt><dd id="cuenta-carrera"></dd></div>
+        <div><dt>Correo</dt><dd id="cuenta-correo"></dd></div>
+        <div><dt>Estado</dt><dd id="cuenta-estado"></dd></div>
+      </dl>
+
+      <div class="como-abrir">
+        <h2 class="subtitulo">Cómo abrir la puerta</h2>
+        <p>Desbloqueá el celular y acercá la parte de arriba al lector junto a la puerta. Tocá la notificación y después <strong>Abrir puerta</strong>.</p>
+      </div>
+
+      <h2 class="subtitulo">Mis ingresos</h2>
+      <ol id="lista-mis-ingresos" class="historial"></ol>
+      <p id="mis-ingresos-vacio" class="vacio" hidden>Todavía no tenés ingresos. El primero aparece aquí apenas abrás la puerta.</p>
+
+      <div class="acciones-cuenta">
+        <a class="boton boton--contorno" href="/soporte" data-ruta>Pedir ayuda</a>
+        <button class="enlace-boton" type="button" data-accion="salir">Cerrar sesión</button>
+      </div>
+    </section>
+
+    <!-- ====== Administración ====== -->
+    <section id="vista-admin" class="vista vista--ancha" hidden aria-labelledby="admin-titulo">
+      <h1 id="admin-titulo" class="titulo">Administración</h1>
+
+      <div class="pestanas" role="tablist" aria-label="Secciones de administración">
+        <button role="tab" id="tab-ingresos" aria-controls="panel-ingresos" aria-selected="true">Ingresos</button>
+        <button role="tab" id="tab-usuarios" aria-controls="panel-usuarios" aria-selected="false" tabindex="-1">Usuarios</button>
+        <button role="tab" id="tab-soporte" aria-controls="panel-soporte" aria-selected="false" tabindex="-1">Soporte</button>
+      </div>
+
+      <div id="panel-ingresos" role="tabpanel" aria-labelledby="tab-ingresos" class="panel">
+        <form id="form-filtros" class="filtros">
+          <div class="campo">
+            <label for="filtro-desde">Desde</label>
+            <input id="filtro-desde" type="date" required>
+          </div>
+          <div class="campo">
+            <label for="filtro-hasta">Hasta</label>
+            <input id="filtro-hasta" type="date" required>
+          </div>
+          <div class="campo campo--crece">
+            <label for="filtro-texto">Buscar persona</label>
+            <input id="filtro-texto" type="search" placeholder="Nombre, carné o correo">
+          </div>
+          <button class="boton boton--compacto" type="submit">Buscar</button>
+          <button class="boton boton--contorno boton--compacto" type="button" id="btn-csv">Descargar CSV</button>
+        </form>
+        <p id="resumen-ingresos" class="resumen" aria-live="polite"></p>
+        <div class="tabla-envoltura">
+          <table class="tabla">
+            <caption class="solo-lector">Registro de ingresos al laboratorio</caption>
+            <thead>
+              <tr><th scope="col">Fecha y hora</th><th scope="col">Nombre</th><th scope="col">Carné</th><th scope="col">Carrera o instancia</th><th scope="col">Puerta</th><th scope="col">Estado</th></tr>
+            </thead>
+            <tbody id="tabla-ingresos"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="panel-usuarios" role="tabpanel" aria-labelledby="tab-usuarios" class="panel" hidden>
+        <p id="resumen-usuarios" class="resumen" aria-live="polite"></p>
+        <div class="tabla-envoltura">
+          <table class="tabla">
+            <caption class="solo-lector">Usuarios registrados</caption>
+            <thead>
+              <tr><th scope="col">Nombre</th><th scope="col">Carné</th><th scope="col">Carrera o instancia</th><th scope="col">Correo</th><th scope="col">Rol</th><th scope="col">Acceso</th></tr>
+            </thead>
+            <tbody id="tabla-usuarios"></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="panel-soporte" role="tabpanel" aria-labelledby="tab-soporte" class="panel" hidden>
+        <ul id="lista-tickets" class="tickets"></ul>
+        <p id="tickets-vacio" class="vacio" hidden>No hay solicitudes de soporte.</p>
+      </div>
+    </section>
+
+    <!-- ====== Soporte ====== -->
+    <section id="vista-soporte" class="vista" hidden aria-labelledby="soporte-titulo">
+      <h1 id="soporte-titulo" class="titulo">Soporte</h1>
+
+      <h2 class="subtitulo">Preguntas frecuentes</h2>
+      <div class="preguntas">
+        <details>
+          <summary>El celular no reacciona al acercarlo al lector</summary>
+          <p>Desbloqueá la pantalla y acercá la parte superior trasera del celular al centro del lector, a menos de 2 cm. En iPhone también podés abrir el Centro de Control y tocar “Lector de etiquetas NFC”.</p>
+        </details>
+        <details>
+          <summary>Dice que el enlace venció o ya se usó</summary>
+          <p>Cada lectura genera un enlace nuevo que dura 2 minutos y sirve una sola vez. Acercá el celular al lector otra vez.</p>
+        </details>
+        <details>
+          <summary>No me llegó el correo de confirmación</summary>
+          <p>Revisá la carpeta de correo no deseado. Desde la pantalla “Confirmá tu correo” podés reenviarlo.</p>
+        </details>
+        <details>
+          <summary>Olvidé mi contraseña</summary>
+          <p>En “Iniciá sesión”, tocá “Olvidé mi contraseña” y seguí el enlace que llega a tu correo institucional.</p>
+        </details>
+        <details>
+          <summary>Mi cuenta dice “Acceso suspendido”</summary>
+          <p>Una persona administradora desactivó tu acceso. Escribinos con el formulario para revisar el caso.</p>
+        </details>
+        <details>
+          <summary>¿Cómo guardo la contraseña en el celular?</summary>
+          <p>La primera vez que iniciés sesión, el iPhone o Android te ofrece guardarla. Aceptá y la próxima vez se llena sola con Face ID o tu huella. Por seguridad, cada vez que acercás el celular al lector se pide iniciar sesión de nuevo.</p>
+        </details>
+      </div>
+
+      <h2 class="subtitulo">Escribinos</h2>
+      <form id="form-soporte" class="formulario" novalidate hidden>
+        <div class="campo">
+          <label for="sop-asunto">Asunto</label>
+          <input id="sop-asunto" type="text" required minlength="3" maxlength="120">
+        </div>
+        <div class="campo">
+          <label for="sop-mensaje">Qué pasó</label>
+          <textarea id="sop-mensaje" rows="5" required minlength="10" maxlength="2000"></textarea>
+          <p class="ayuda">Contanos qué estabas haciendo y qué mensaje apareció.</p>
+        </div>
+        <button class="boton" type="submit">Enviar solicitud</button>
+      </form>
+      <p id="soporte-sin-sesion" class="nota" hidden>Para enviar una solicitud, <a href="/login" data-ruta>iniciá sesión</a>. Si no podés entrar, escribí a <a id="correo-soporte" href="#"></a>.</p>
+
+      <div id="bloque-mis-tickets" hidden>
+        <h2 class="subtitulo">Mis solicitudes</h2>
+        <ul id="lista-mis-tickets" class="tickets"></ul>
+      </div>
+    </section>
+
+  </main>
+
+  <footer class="pie">
+    <p>Proyecto MT7002 Sensores y Actuadores, Escuela de Ingeniería Mecatrónica, Tecnológico de Costa Rica.</p>
+  </footer>
+
+  <noscript><p class="aviso aviso--error">Esta página necesita JavaScript activado.</p></noscript>
+</body>
+</html>
