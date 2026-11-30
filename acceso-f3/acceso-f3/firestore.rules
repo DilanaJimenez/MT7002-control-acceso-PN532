@@ -1,0 +1,171 @@
+rules_version = '2';
+
+// =========================================================
+// Reglas de seguridad de Firestore — Acceso F3
+// La página web es pública; ESTAS reglas son las que protegen los datos.
+//
+// Colecciones:
+//   usuarios/{uid}     perfil de cada persona (rol: usuario | admin | dispositivo)
+//   accesos/{id}       cada ingreso: persona, puerta, fecha y hora (del servidor)
+//   puertas/{id}       código vigente del lector (lo escribe el ESP32)
+//   soporte/{id}       solicitudes de ayuda
+// =========================================================
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+
+    // ---------- funciones auxiliares ----------
+    function autenticado() {
+      return request.auth != null;
+    }
+    function correoTec() {
+      return request.auth.token.email is string
+        && request.auth.token.email.lower().matches('.*@(estudiantec[.]cr|itcr[.]ac[.]cr)$');
+    }
+    function verificado() {
+      return request.auth.token.email_verified == true;
+    }
+    function rutaPerfil() {
+      return /databases/$(database)/documents/usuarios/$(request.auth.uid);
+    }
+    function tienePerfil() {
+      return exists(rutaPerfil());
+    }
+    function perfil() {
+      return get(rutaPerfil()).data;
+    }
+    function esAdmin() {
+      return autenticado() && tienePerfil() && perfil().rol == 'admin';
+    }
+    function esDispositivo() {
+      return autenticado() && tienePerfil() && perfil().rol == 'dispositivo';
+    }
+    function texto(valor, minimo, maximo) {
+      return valor is string && valor.size() >= minimo && valor.size() <= maximo;
+    }
+
+    // el enlace leído en el PN532 es válido si:
+    //  - coincide con el código vigente de la puerta
+    //  - no se ha usado
+    //  - tiene menos de 120 s desde que el ESP32 lo entregó
+    //  - en este mismo lote se marca como usado por esta persona y este acceso
+    function codigoValido(puertaId, codigo, accesoId) {
+      let ruta = /databases/$(database)/documents/puertas/$(puertaId);
+      let antes = get(ruta).data;
+      let despues = getAfter(ruta).data;
+      return antes.codigo == codigo
+        && antes.usado == false
+        && request.time < antes.entregado + duration.value(120, 's')
+        && despues.usado == true
+        && despues.usadoPor == request.auth.uid
+        && despues.ultimoAcceso == accesoId;
+    }
+
+    // ---------- usuarios ----------
+    match /usuarios/{uid} {
+      allow read: if autenticado() && (request.auth.uid == uid || esAdmin());
+
+      // cada persona crea solo su propio perfil, siempre como "usuario" SIN
+      // autorizacion (activo = false). Administracion la autoriza despues.
+      allow create: if autenticado()
+        && request.auth.uid == uid
+        && correoTec()
+        && request.resource.data.keys().hasOnly(['nombre', 'carrera', 'carne', 'correo', 'rol', 'activo', 'creado'])
+        && texto(request.resource.data.nombre, 5, 100)
+        && texto(request.resource.data.carrera, 2, 80)
+        && request.resource.data.carne is string
+        && request.resource.data.carne.matches('^[0-9]{7,12}$')
+        && request.resource.data.correo == request.auth.token.email
+        && request.resource.data.rol == 'usuario'
+        && request.resource.data.activo == false
+        && request.resource.data.creado == request.time;
+
+      // solo administración puede suspender/activar o cambiar el rol
+      allow update: if esAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['activo', 'rol'])
+        && request.resource.data.activo is bool
+        && request.resource.data.rol in ['usuario', 'admin', 'dispositivo'];
+
+      allow delete: if false;
+    }
+
+    // ---------- accesos (bitácora de ingresos) ----------
+    match /accesos/{accesoId} {
+      allow read: if autenticado()
+        && (resource.data.uid == request.auth.uid || esAdmin() || esDispositivo());
+
+      // persona autorizada -> estado "pendiente" (el ESP32 abre)
+      // persona NO autorizada -> estado "denegado" (el ESP32 da la alerta)
+      // en los dos casos el codigo del lector tiene que ser valido, asi nadie
+      // puede disparar la alarma a distancia
+      allow create: if autenticado()
+        && verificado()
+        && correoTec()
+        && tienePerfil()
+        && ((perfil().activo == true && request.resource.data.estado == 'pendiente')
+            || (perfil().activo == false && request.resource.data.estado == 'denegado'))
+        && request.resource.data.keys().hasOnly(['uid', 'nombre', 'carne', 'carrera', 'correo', 'puerta', 'codigo', 'estado', 'fecha'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.nombre == perfil().nombre
+        && request.resource.data.carne == perfil().carne
+        && request.resource.data.carrera == perfil().carrera
+        && request.resource.data.correo == perfil().correo
+        && request.resource.data.fecha == request.time
+        && codigoValido(request.resource.data.puerta, request.resource.data.codigo, accesoId);
+
+      // el ESP32 confirma si abrio la puerta o si dio la alerta
+      allow update: if esDispositivo()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado', 'fechaApertura'])
+        && request.resource.data.estado in ['abierto', 'error', 'alertado'];
+
+      // la bitácora no se puede borrar desde la web
+      allow delete: if false;
+    }
+
+    // ---------- puertas (código vigente del lector) ----------
+    match /puertas/{puertaId} {
+      allow read: if esAdmin() || esDispositivo();
+
+      // el ESP32 publica cada código nuevo
+      allow create, update: if esDispositivo();
+
+      // una persona solo puede marcar el código como usado, en el mismo
+      // lote en que crea su acceso (ver codigoValido)
+      allow update: if autenticado()
+        && resource.data.usado == false
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['usado', 'usadoPor', 'ultimoAcceso'])
+        && request.resource.data.usado == true
+        && request.resource.data.usadoPor == request.auth.uid
+        && getAfter(/databases/$(database)/documents/accesos/$(request.resource.data.ultimoAcceso)).data.uid == request.auth.uid;
+
+      allow delete: if false;
+    }
+
+    // ---------- soporte ----------
+    match /soporte/{ticketId} {
+      allow read: if autenticado() && (resource.data.uid == request.auth.uid || esAdmin());
+
+      allow create: if autenticado()
+        && tienePerfil()
+        && request.resource.data.keys().hasOnly(['uid', 'nombre', 'correo', 'asunto', 'mensaje', 'estado', 'fecha'])
+        && request.resource.data.uid == request.auth.uid
+        && request.resource.data.correo == perfil().correo
+        && request.resource.data.nombre == perfil().nombre
+        && texto(request.resource.data.asunto, 3, 120)
+        && texto(request.resource.data.mensaje, 10, 2000)
+        && request.resource.data.estado == 'abierto'
+        && request.resource.data.fecha == request.time;
+
+      allow update: if esAdmin()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['estado'])
+        && request.resource.data.estado in ['abierto', 'resuelto'];
+
+      allow delete: if false;
+    }
+
+    // todo lo demás queda cerrado
+    match /{document=**} {
+      allow read, write: if false;
+    }
+  }
+}
