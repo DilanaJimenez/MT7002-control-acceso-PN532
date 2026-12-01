@@ -11,9 +11,7 @@
 // 4. Este programa revisa los pendientes cada ~1 s, abre el solenoide
 //    3 s y marca el acceso como "abierto"
 // 5. Buzzer: pitido corto al leer, doble al abrir, largo en errores
-//    Persona NO autorizada
-NEW SKETCH
-: la pagina crea el acceso como "denegado" y aqui
+//    Persona NO autorizada: la pagina crea el acceso como "denegado" y aqui
 //    se da la alerta visual y sonora (LED rojo + buzzer intermitentes)
 
 // 6. MQ135: mide la calidad del aire y avisa si pasa el umbral
@@ -74,8 +72,8 @@ const char* URL_BASE      = "https://acceso-f3-tec.web.app/abrir?p=F3&n=";
 #define T_AIRE           2000   // ms entre lecturas del MQ135
 #define T_PRECALENTAR   60000   // ms que se ignora el MQ135 al encender
 #define DIVISOR_MQ       1.5    // divisor 10k/20k: V_sensor = V_pin * 30/20 (cambiar si se usan otras resistencias)
-#define UMBRAL_AIRE_MV  2000    // mV del sensor para "aire malo" (CALIBRAR)
-#define HISTERESIS_MV    150    // evita que cambie a cada rato cerca del umbral
+#define UMBRAL_AIRE_MV  700    // mV del sensor para "aire malo" (CALIBRAR)
+#define HISTERESIS_MV    75    // evita que cambie a cada rato cerca del umbral
 
 // ---------- PN532 ----------
 // PN532_HSU::begin() hace Serial2.begin(115200) sin pines y en el ESP32
@@ -123,6 +121,7 @@ int aireMv = 0;                  // ultimo voltaje del sensor en mV
 unsigned long tAire = 0;
 volatile bool hayCambioAire = false;   // loop -> red, para publicarlo
 bool pruebaAire = false;         // 'v' inicia/detiene la prueba (imprime los mV)
+int umbralAire = UMBRAL_AIRE_MV; // se puede cambiar sin volver a subir el codigo ('u')
 
 // ---------- red ----------
 WiFiClientSecure cliente;
@@ -148,13 +147,12 @@ void cargarUrl() {
   mensaje.addUriRecord(url);
   int tam = mensaje.getEncodedSize();
   if (tam > (int)sizeof(ndefBuf)) {
-    Serial.println("Error: URL muy larga");
+    Serial.println("[NFC]     Error: la URL es muy larga");
     return;
   }
   mensaje.encode(ndefBuf);
   nfc.setNdefFile(ndefBuf, tam);
-  Serial.print("Etiqueta: ");
-  Serial.println(url);
+  Serial.printf("[NFC]     Etiqueta lista: %s\n", url.c_str());
 }
 
 void solenoide(bool encender) {
@@ -240,24 +238,46 @@ int leerAireMv() {
   return (suma / 10) * DIVISOR_MQ;   // mV en la salida del sensor
 }
 
+// barra de 20 caracteres para ver el valor del MQ135 (0 a 3000 mV)
+String barra(int mv) {
+  int llenos = constrain(mv * 20 / 3000, 0, 20);
+  int marca = constrain(umbralAire * 20 / 3000, 0, 19);
+  String b = "[";
+  for (int i = 0; i < 20; i++) {
+    if (i == marca) b += "|";        // posicion del umbral
+    else b += (i < llenos) ? "#" : ".";
+  }
+  return b + "]";
+}
+
+void linea() {
+  Serial.println("------------------------------------------------------------");
+}
+
 void revisarAire() {
   if (millis() - tAire < T_AIRE) return;
   tAire = millis();
   // en la prueba se imprimen los mV aunque el sensor se este calentando
   if (millis() < T_PRECALENTAR) {
-    if (pruebaAire) Serial.printf("MQ135: %d mV (calentando, faltan %lu s)\n",
-                                  leerAireMv(), (T_PRECALENTAR - millis()) / 1000);
+    if (pruebaAire) {
+      int mv = leerAireMv();
+      Serial.printf("[AIRE]    %4d mV  %s  calentando, faltan %lu s\n",
+                    mv, barra(mv).c_str(), (T_PRECALENTAR - millis()) / 1000);
+    }
     return;
   }
   aireMv = leerAireMv();
-  if (pruebaAire) Serial.printf("MQ135: %d mV  umbral: %d mV  -> %s\n", aireMv, UMBRAL_AIRE_MV,
-                                aireMv > UMBRAL_AIRE_MV ? "MALO" : "normal");
-  bool malo = aireMalo ? (aireMv > UMBRAL_AIRE_MV - HISTERESIS_MV)
-                       : (aireMv > UMBRAL_AIRE_MV);
+  if (pruebaAire) {
+    Serial.printf("[AIRE]    %4d mV  %s  umbral %d mV  -> %s\n", aireMv, barra(aireMv).c_str(),
+                  umbralAire, aireMv > umbralAire ? "MALO" : "normal");
+  }
+  bool malo = aireMalo ? (aireMv > umbralAire - HISTERESIS_MV)
+                       : (aireMv > umbralAire);
   if (malo != aireMalo) {
     aireMalo = malo;
     hayCambioAire = true;
-    Serial.println(aireMalo ? "MQ135: calidad de aire MALA" : "MQ135: calidad de aire normal");
+    Serial.println(aireMalo ? "[AIRE]    >>> Calidad del aire MALA (paso el umbral)"
+                            : "[AIRE]    Calidad del aire normal otra vez");
     if (aireMalo) pedidoPitido = 3;
   }
 }
@@ -289,14 +309,14 @@ bool iniciarSesion() {
 
   int codigo = postJson(url, cuerpo, resp, false);
   if (codigo != 200) {
-    Serial.printf("Login fallo (%d): %s\n", codigo, resp.c_str());
+    Serial.printf("[RED]     Error al iniciar sesion en Firebase (%d): %s\n", codigo, resp.c_str());
     return false;
   }
   JsonDocument r;
   deserializeJson(r, resp);
   idToken = r["idToken"].as<String>();
   tToken = millis();
-  Serial.println("Sesion iniciada en Firebase");
+  Serial.println("[RED]     Sesion iniciada en Firebase");
   return true;
 }
 
@@ -329,10 +349,10 @@ bool publicarCodigo(const char* codigo) {
   int c = postJson(url, cuerpo, resp, true);
   if (c == 401 || c == 403) idToken = "";   // obliga a iniciar sesion otra vez
   if (c != 200) {
-    Serial.printf("Publicar codigo fallo (%d): %s\n", c, resp.c_str());
+    Serial.printf("[RED]     Error al publicar el codigo (%d): %s\n", c, resp.c_str());
     return false;
   }
-  Serial.printf("Codigo %s publicado\n", codigo);
+  Serial.printf("[NFC]     Codigo %s publicado (valido 2 min, un solo uso)\n", codigo);
   return true;
 }
 
@@ -353,7 +373,7 @@ bool marcarAcceso(const String& nombreDoc, const char* estado) {
   serializeJson(doc, cuerpo);
   int c = postJson(url, cuerpo, resp, true);
   if (c != 200) {
-    Serial.printf("Marcar acceso fallo (%d): %s\n", c, resp.c_str());
+    Serial.printf("[RED]     Error al actualizar el acceso (%d): %s\n", c, resp.c_str());
     return false;
   }
   return true;
@@ -380,7 +400,7 @@ bool publicarAire(bool malo) {
   serializeJson(doc, cuerpo);
   int c = postJson(url, cuerpo, resp, true);
   if (c != 200) {
-    Serial.printf("Publicar aire fallo (%d): %s\n", c, resp.c_str());
+    Serial.printf("[RED]     Error al publicar el aire (%d): %s\n", c, resp.c_str());
     return false;
   }
   return true;
@@ -416,7 +436,7 @@ void revisarPendientes() {
   int c = postJson(url, cuerpo, resp, true);
   if (c == 401 || c == 403) idToken = "";
   if (c != 200) {
-    Serial.printf("Consulta fallo (%d): %s\n", c, resp.c_str());
+    Serial.printf("[RED]     Error al consultar accesos (%d): %s\n", c, resp.c_str());
     return;
   }
 
@@ -435,10 +455,12 @@ void revisarPendientes() {
     // persona no autorizada: alerta visual y sonora, la puerta NO se abre
     if (estado == "denegado") {
       if (antig <= MAX_ANTIGUEDAD) {
-        Serial.printf("ACCESO DENEGADO a %s (no autorizada)\n", persona ? persona : "?");
+        linea();
+        Serial.printf("[ALERTA]  ACCESO DENEGADO: %s (cuenta sin autorizacion)\n", persona ? persona : "?");
+        linea();
         pedidoPitido = 4;
       } else {
-        Serial.printf("Denegado viejo (%lld s), se registra sin alerta\n", antig);
+        Serial.printf("[ALERTA]  Denegado de hace %lld s: se registra sin alerta\n", antig);
       }
       marcarAcceso(nombreDoc, "alertado");
       continue;
@@ -446,12 +468,12 @@ void revisarPendientes() {
 
     if (antig > MAX_ANTIGUEDAD) {
       // la orden es vieja (p. ej. el ESP32 estuvo sin internet): no se abre
-      Serial.printf("Pendiente viejo (%lld s), se marca error\n", antig);
+      Serial.printf("[PUERTA]  Orden de hace %lld s (muy vieja): no se abre\n", antig);
       pedidoPitido = 3;   // pitido largo de error
       marcarAcceso(nombreDoc, "error");
       continue;
     }
-    Serial.printf("Abrir para %s (orden de hace %lld s)\n", persona ? persona : "?", antig);
+    Serial.printf("[PUERTA]  Acceso autorizado: %s (orden de hace %lld s)\n", persona ? persona : "?", antig);
     ordenAbrir = true;
     marcarAcceso(nombreDoc, "abierto");
   }
@@ -460,7 +482,7 @@ void revisarPendientes() {
 void conectarWiFi() {
   static bool iniciado = false;
   if (WiFi.status() == WL_CONNECTED) return;
-  Serial.printf("Conectando a %s", WIFI_SSID);
+  Serial.printf("[RED]     Conectando a \"%s\" ", WIFI_SSID);
   if (!iniciado) {
     WiFi.mode(WIFI_STA);
     WiFi.setSleep(false);   // menos latencia
@@ -477,23 +499,23 @@ void conectarWiFi() {
     Serial.print(".");
   }
   if (WiFi.status() == WL_CONNECTED) {
-    Serial.print(" listo, IP ");
+    Serial.print(" conectado, IP ");
     Serial.println(WiFi.localIP());
     return;
   }
   int st = WiFi.status();
-  Serial.printf(" fallo (estado %d)\n", st);
-  if (st == WL_NO_SSID_AVAIL) Serial.println("  No se encuentra la red: revisar nombre y que sea de 2.4 GHz");
-  else if (st == WL_CONNECT_FAILED || st == WL_DISCONNECTED) Serial.println("  Revisar la clave del WiFi");
+  Serial.printf(" no se pudo conectar (estado %d)\n", st);
+  if (st == WL_NO_SSID_AVAIL) Serial.println("[RED]     No se encuentra la red: revisar el nombre y que sea de 2.4 GHz");
+  else if (st == WL_CONNECT_FAILED || st == WL_DISCONNECTED) Serial.println("[RED]     Revisar la clave del WiFi");
 
   // lista las redes que ve el ESP32 para comparar el nombre
   // (hay que detener el intento de conexion, si no el escaneo da -2)
   WiFi.disconnect();
   delay(300);
   int n = WiFi.scanNetworks();
-  Serial.printf("  Redes encontradas: %d\n", n);
+  Serial.printf("[RED]     Redes encontradas: %d\n", n);
   for (int i = 0; i < n; i++) {
-    Serial.printf("   [%s] %d dBm\n", WiFi.SSID(i).c_str(), WiFi.RSSI(i));
+    Serial.printf("            - \"%s\"  %d dBm\n", WiFi.SSID(i).c_str(), WiFi.RSSI(i));
   }
   WiFi.scanDelete();
 }
@@ -546,54 +568,165 @@ void tareaRed(void* parametro) {
 // Programa principal (nucleo 1)
 // =========================================================
 
+void mostrarMenu() {
+  Serial.println();
+  Serial.println("╔══════════════════════════════════════════════════════════╗");
+  Serial.println("║          CONTROL DE ACCESO F3  -  MENU DE ACCIONES       ║");
+  Serial.println("╠══════════════════════════════════════════════════════════╣");
+  Serial.println("║  GENERAL                                                 ║");
+  Serial.println("║    h   Mostrar este menu                                 ║");
+  Serial.println("║    s   Estado del sistema                                ║");
+  Serial.println("║    n   Generar un codigo nuevo en la etiqueta            ║");
+  Serial.println("║  PUERTA (solenoide)                                      ║");
+  Serial.println("║    a   Abrir 1 s                                         ║");
+  Serial.println("║    x   Abrir 5 s (para medir con el multimetro)          ║");
+  Serial.println("║    c   Prueba de ciclos: 10 x (abierto 3 s, cerrado 5 s) ║");
+  Serial.println("║  ALERTAS                                                 ║");
+  Serial.println("║    b   Probar buzzer (doble pitido)                      ║");
+  Serial.println("║    d   Probar alerta de acceso denegado                  ║");
+  Serial.println("║  AIRE (MQ135)                                            ║");
+  Serial.println("║    m   Una lectura                                       ║");
+  Serial.println("║    v   Iniciar / detener lecturas cada 2 s               ║");
+  Serial.println("║    k   Calibrar en aire limpio (10 s) y sugerir umbral   ║");
+  Serial.println("║    u   Cambiar umbral, ej: u1300                         ║");
+  Serial.println("║                                                          ║");
+  Serial.println("║    q   Detener la prueba de ciclos                       ║");
+  Serial.println("╚══════════════════════════════════════════════════════════╝");
+  Serial.println();
+}
+
+void mostrarEstado() {
+  linea();
+  Serial.println("  ESTADO DEL SISTEMA");
+  linea();
+  Serial.printf("  WiFi ........... %s\n", WiFi.status() == WL_CONNECTED ? "conectado" : "DESCONECTADO");
+  Serial.printf("  Firebase ....... %s\n", redLista ? "listo" : "SIN SESION");
+  Serial.printf("  Codigo actual .. %s\n", codigoActual);
+  Serial.printf("  Lecturas NFC ... %d\n", lecturas);
+  Serial.printf("  Aperturas ...... %d\n", aperturas);
+  Serial.printf("  Solenoide ...... GPIO%d (%s)\n", SOLENOIDE, solenoideActivo ? "activo" : "en reposo");
+  if (millis() < T_PRECALENTAR) {
+    Serial.printf("  Aire ........... calentando (faltan %lu s)\n", (T_PRECALENTAR - millis()) / 1000);
+  } else {
+    Serial.printf("  Aire ........... %d mV, umbral %d mV -> %s\n", aireMv, umbralAire, aireMalo ? "MALO" : "normal");
+  }
+  Serial.printf("  Encendido hace . %lu s\n", millis() / 1000);
+  linea();
+}
+
+// promedia 20 lecturas en 10 s y sugiere un umbral
+void calibrarAire() {
+  linea();
+  Serial.println("[AIRE]    Calibracion: dejar el sensor en aire limpio 10 s...");
+  int minimo = 5000, maximo = 0;
+  long suma = 0;
+  for (int i = 0; i < 20; i++) {
+    int mv = leerAireMv();
+    suma += mv;
+    if (mv < minimo) minimo = mv;
+    if (mv > maximo) maximo = mv;
+    Serial.printf("          %2d/20  %4d mV\n", i + 1, mv);
+    delay(500);
+  }
+  int promedio = suma / 20;
+  int sugerido = ((promedio * 14 / 10) + 25) / 50 * 50;   // 40 % arriba, redondeado a 50
+  linea();
+  Serial.printf("[AIRE]    Promedio %d mV   minimo %d mV   maximo %d mV\n", promedio, minimo, maximo);
+  Serial.printf("[AIRE]    Umbral sugerido: %d mV  (para usarlo: u%d)\n", sugerido, sugerido);
+  if (millis() < T_PRECALENTAR) Serial.println("[AIRE]    Ojo: el sensor todavia se esta calentando, repetir despues");
+  linea();
+}
+
+// abre 3 s y cierra 5 s, 10 veces (q para detener)
+void pruebaCiclos() {
+  const int ciclos = 10;
+  linea();
+  Serial.println("[PRUEBA]  Ciclos del solenoide: abierto 3 s / cerrado 5 s");
+  Serial.println("          Revisar en cada ciclo que el pestillo abra y vuelva a trabar");
+  linea();
+  for (int i = 1; i <= ciclos; i++) {
+    Serial.printf("[PRUEBA]  Ciclo %2d/%d  ABIERTO ", i, ciclos);
+    solenoide(true);
+    delay(TMAXSOL);
+    solenoide(false);
+    Serial.print("-> CERRADO 5 s");
+    unsigned long t0 = millis();
+    while (millis() - t0 < 5000) {
+      if (Serial.available() && Serial.read() == 'q') {
+        Serial.println("\n[PRUEBA]  Prueba detenida");
+        linea();
+        return;
+      }
+      delay(50);
+    }
+    Serial.println("  ok");
+  }
+  linea();
+  Serial.printf("[PRUEBA]  Fin: %d ciclos completados. Revisar la temperatura del solenoide\n", ciclos);
+  linea();
+}
+
 void leerComandos() {
   if (!Serial.available()) return;
   char c = Serial.read();
-  if (c == 's') {
-    Serial.println("----- Estado -----");
-    Serial.printf("WiFi: %s  Firebase: %s\n",
-                  WiFi.status() == WL_CONNECTED ? "conectado" : "desconectado",
-                  redLista ? "listo" : "sin sesion");
-    Serial.printf("Codigo en la etiqueta: %s\n", codigoActual);
-    Serial.printf("Lecturas: %d  Aperturas: %d\n", lecturas, aperturas);
-    Serial.printf("Aire: %d mV (%s)\n", aireMv, millis() < T_PRECALENTAR ? "calentando" : (aireMalo ? "MALO" : "normal"));
+  if (c == '\n' || c == '\r' || c == ' ') return;
+
+  if (c == 'h') {
+    mostrarMenu();
+  } else if (c == 's') {
+    mostrarEstado();
   } else if (c == 'a') {
-    Serial.printf("Prueba solenoide 1 s (GPIO%d)\n", SOLENOIDE);
+    Serial.printf("[PRUEBA]  Solenoide 1 s (GPIO%d)\n", SOLENOIDE);
     solenoide(true);
     delay(1000);
     solenoide(false);
-  } else if (c == 'b') {
-    Serial.println("Prueba buzzer");
-    pedidoPitido = 2;
-  } else if (c == 'd') {
-    Serial.println("Prueba de la alerta de acceso denegado");
-    pedidoPitido = 4;
-  } else if (c == 'm') {
-    Serial.printf("MQ135 ahora: %d mV\n", leerAireMv());
-  } else if (c == 'v') {
-    pruebaAire = !pruebaAire;
-    Serial.println(pruebaAire ? "Prueba del aire INICIADA (v para detener)" : "Prueba del aire DETENIDA");
+    Serial.println("[PRUEBA]  Listo");
   } else if (c == 'x') {
     // 5 s para poder medir con el multimetro: GPIO23 debe dar ~3.3 V
     // y el gate del IRF540N ~12 V mientras dura la prueba
-    Serial.println("Solenoide 5 s (medir GPIO23 y gate del IRF540N)");
+    Serial.println("[PRUEBA]  Solenoide 5 s: medir GPIO23 (~3.3 V) y gate del IRF540N (~12 V)");
     solenoide(true);
     delay(5000);
     solenoide(false);
-    Serial.println("Fin de la prueba del solenoide");
+    Serial.println("[PRUEBA]  Fin de la prueba del solenoide");
+  } else if (c == 'c') {
+    pruebaCiclos();
+  } else if (c == 'b') {
+    Serial.println("[PRUEBA]  Buzzer: doble pitido");
+    pedidoPitido = 2;
+  } else if (c == 'd') {
+    Serial.println("[PRUEBA]  Alerta de acceso denegado (LED rojo + buzzer)");
+    pedidoPitido = 4;
+  } else if (c == 'm') {
+    int mv = leerAireMv();
+    Serial.printf("[AIRE]    %4d mV  %s  umbral %d mV\n", mv, barra(mv).c_str(), umbralAire);
+  } else if (c == 'v') {
+    pruebaAire = !pruebaAire;
+    Serial.println(pruebaAire ? "[AIRE]    Lecturas cada 2 s INICIADAS (v para detener)"
+                              : "[AIRE]    Lecturas DETENIDAS");
+  } else if (c == 'k') {
+    calibrarAire();
+  } else if (c == 'u') {
+    int nuevo = Serial.parseInt();
+    if (nuevo >= 100 && nuevo <= 5000) {
+      umbralAire = nuevo;
+      Serial.printf("[AIRE]    Umbral cambiado a %d mV (se pierde al reiniciar)\n", umbralAire);
+    } else {
+      Serial.println("[AIRE]    Valor no valido. Ejemplo: u1300 (entre 100 y 5000 mV)");
+    }
   } else if (c == 'n') {
     codigoLeido = false;
     generarCodigo(codigoActual);
     cargarUrl();
+  } else {
+    Serial.printf("Comando '%c' no existe. Escribi h para ver el menu\n", c);
   }
 }
 
 void setup() {
   Serial.begin(115200);
   delay(300);
-  Serial.println("\n--- Control de acceso F3 ---");
-  Serial.println("Comandos: s = estado, a = solenoide 1 s, x = solenoide 5 s, b = buzzer, d = alerta,");
-  Serial.println("          m = leer MQ135, v = iniciar/detener prueba del aire, n = codigo nuevo");
+  mostrarMenu();
 
   pinMode(SOLENOIDE, OUTPUT);
   pinMode(LED_VERDE, OUTPUT);
@@ -611,7 +744,7 @@ void setup() {
   // (el retorno de nfc.init() no sirve en HSU, ver prueba_emulacion_pn532)
   lector.begin();
   if (!lector.getFirmwareVersion()) {
-    Serial.println("No se encontro el PN532");
+    Serial.println("[NFC]     ERROR: no se encontro el PN532 (revisar SDA->21, SCL->22, 3V3, GND)");
     while (1) parpadear(LED_ROJO, 1);
   }
 
@@ -626,7 +759,7 @@ void setup() {
   xTaskCreatePinnedToCore(tareaRed, "red", 16384, nullptr, 1, nullptr, 0);  // nullptr porque la libreria NDEF redefine NULL
   xTaskCreatePinnedToCore(tareaBuzzer, "buzzer", 2048, nullptr, 1, nullptr, 1);
 
-  Serial.println("Listo");
+  Serial.println("[SISTEMA] Listo. Acercar el celular al lector (h = menu)");
 }
 
 void loop() {
@@ -635,7 +768,7 @@ void loop() {
   // apagar el solenoide despues de TMAXSOL
   if (solenoideActivo && millis() - tSolenoide >= TMAXSOL) {
     solenoide(false);
-    Serial.println("Solenoide apagado, puerta bloqueada");
+    Serial.println("[PUERTA]  Solenoide apagado: puerta bloqueada");
   }
 
   // orden de abrir que llego de la pagina
@@ -643,7 +776,7 @@ void loop() {
     ordenAbrir = false;
     aperturas++;
     solenoide(true);
-    Serial.println("Solenoide activado");
+    Serial.println("[PUERTA]  Solenoide activado: puerta desbloqueada 3 s");
     pedidoPitido = 2;   // doble pitido de puerta abierta
   }
 
@@ -665,7 +798,7 @@ void loop() {
   // emular la etiqueta hasta 500 ms y volver a revisar
   if (nfc.emulate(500)) {
     lecturas++;
-    Serial.printf("Celular leyo el codigo %s\n", codigoActual);
+    Serial.printf("[NFC]     Celular leyo la etiqueta (codigo %s)\n", codigoActual);
     pedidoPitido = 1;   // pitido corto de lectura
 
     // cada codigo se publica UNA sola vez (si se publicara otra vez,
