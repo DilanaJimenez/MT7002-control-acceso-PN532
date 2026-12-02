@@ -11,6 +11,7 @@
 // 4. Este programa revisa los pendientes cada ~1 s, abre el solenoide
 //    3 s y marca el acceso como "abierto"
 // 5. Buzzer: pitido corto al leer, doble al abrir, largo en errores
+//    Aire malo: LED rojo 3 s encendido / 3 s apagado y zumbido de 1.5 s
 //    Persona NO autorizada: la pagina crea el acceso como "denegado" y aqui
 //    se da la alerta visual y sonora (LED rojo + buzzer intermitentes)
 
@@ -74,6 +75,8 @@ const char* URL_BASE      = "https://acceso-f3-tec.web.app/abrir?p=F3&n=";
 #define DIVISOR_MQ       1.5    // divisor 10k/20k: V_sensor = V_pin * 30/20 (cambiar si se usan otras resistencias)
 #define UMBRAL_AIRE_MV  700    // mV del sensor para "aire malo" (CALIBRAR)
 #define HISTERESIS_MV    75    // evita que cambie a cada rato cerca del umbral
+#define T_ALARMA_AIRE  3000    // ms LED rojo encendido / apagado con aire malo
+#define T_ZUMBIDO_AIRE 1500    // ms que suena el buzzer en cada ciclo de aire malo
 
 // ---------- PN532 ----------
 // PN532_HSU::begin() hace Serial2.begin(115200) sin pines y en el ESP32
@@ -112,7 +115,7 @@ unsigned long tLectura = 0;
 // ---------- buzzer ----------
 // el buzzer suena desde su propia tarea para que nfc.emulate(500)
 // no alargue los pitidos
-volatile int pedidoPitido = 0;   // 1 = corto, 2 = doble, 3 = largo, 4 = alerta
+volatile int pedidoPitido = 0;   // 1 = corto, 2 = doble, 3 = largo, 4 = alerta, 5 = aire malo
 volatile bool alertaActiva = false;   // mientras suena la alerta el loop no toca el LED rojo
 
 // ---------- MQ135 ----------
@@ -122,6 +125,14 @@ unsigned long tAire = 0;
 volatile bool hayCambioAire = false;   // loop -> red, para publicarlo
 bool pruebaAire = false;         // 'v' inicia/detiene la prueba (imprime los mV)
 int umbralAire = UMBRAL_AIRE_MV; // se puede cambiar sin volver a subir el codigo ('u')
+unsigned long tAlarmaAire = 0;   // inicio de la fase actual del LED con aire malo
+bool ledAireEncendido = false;   // fase de la alarma: true = LED encendido
+
+// prueba de falsos positivos ('f'): cuenta lecturas en aire limpio
+#define FP_TOTAL 900             // 900 lecturas x 2 s = 30 min
+bool pruebaFP = false;
+int fpLecturas = 0, fpSobreUmbral = 0, fpAlarmas = 0, fpMin = 9999, fpMax = 0;
+long fpSuma = 0;
 
 // ---------- red ----------
 WiFiClientSecure cliente;
@@ -214,7 +225,9 @@ void tareaBuzzer(void* parametro) {
           vTaskDelay(pdMS_TO_TICKS(150));
         }
         alertaActiva = false;
-      } else {                 // error o aire malo
+      } else if (p == 5) {     // aire malo: zumbido largo
+        pitido(T_ZUMBIDO_AIRE);
+      } else {                 // error
         pitido(600);
       }
     }
@@ -254,6 +267,23 @@ void linea() {
   Serial.println("------------------------------------------------------------");
 }
 
+// resumen de la prueba de falsos positivos
+void reporteFP() {
+  pruebaFP = false;
+  linea();
+  Serial.println("  RESULTADO: PRUEBA DE FALSOS POSITIVOS (aire limpio)");
+  linea();
+  Serial.printf("  Lecturas ............ %d (una cada %d s)\n", fpLecturas, T_AIRE / 1000);
+  Serial.printf("  Umbral .............. %d mV\n", umbralAire);
+  if (fpLecturas > 0) Serial.printf("  Promedio ............ %ld mV  (min %d, max %d)\n", fpSuma / fpLecturas, fpMin, fpMax);
+  Serial.printf("  Lecturas sobre umbral %d  (%.2f %%)\n", fpSobreUmbral, fpLecturas ? 100.0 * fpSobreUmbral / fpLecturas : 0.0);
+  Serial.printf("  Alarmas activadas ... %d\n", fpAlarmas);
+  if (fpSobreUmbral == 0 && fpLecturas > 0) {
+    Serial.printf("  Con 0 falsos positivos, la tasa real es menor a %.2f %% (95 %%, regla del 3)\n", 300.0 / fpLecturas);
+  }
+  linea();
+}
+
 void revisarAire() {
   if (millis() - tAire < T_AIRE) return;
   tAire = millis();
@@ -278,7 +308,40 @@ void revisarAire() {
     hayCambioAire = true;
     Serial.println(aireMalo ? "[AIRE]    >>> Calidad del aire MALA (paso el umbral)"
                             : "[AIRE]    Calidad del aire normal otra vez");
-    if (aireMalo) pedidoPitido = 3;
+    if (aireMalo) {            // la alarma arranca con el LED encendido
+      tAlarmaAire = millis();
+      ledAireEncendido = true;
+      pedidoPitido = 5;
+      if (pruebaFP) fpAlarmas++;
+    }
+  }
+
+  // prueba de falsos positivos: el sensor debe estar en aire limpio
+  if (pruebaFP) {
+    fpLecturas++;
+    fpSuma += aireMv;
+    if (aireMv < fpMin) fpMin = aireMv;
+    if (aireMv > fpMax) fpMax = aireMv;
+    if (aireMv > umbralAire) {
+      fpSobreUmbral++;
+      Serial.printf("[PRUEBA]  FALSO POSITIVO en la lectura %d: %d mV\n", fpLecturas, aireMv);
+    }
+    if (fpLecturas % 50 == 0) {
+      Serial.printf("[PRUEBA]  %d/%d lecturas | sobre umbral: %d | alarmas: %d | max %d mV\n",
+                    fpLecturas, FP_TOTAL, fpSobreUmbral, fpAlarmas, fpMax);
+    }
+    if (fpLecturas >= FP_TOTAL) reporteFP();
+  }
+}
+
+// mientras el aire este malo: LED rojo 3 s encendido / 3 s apagado
+// y un zumbido largo al inicio de cada encendido
+void alarmaAire() {
+  if (!aireMalo) return;
+  if (millis() - tAlarmaAire >= T_ALARMA_AIRE) {
+    tAlarmaAire = millis();
+    ledAireEncendido = !ledAireEncendido;
+    if (ledAireEncendido) pedidoPitido = 5;
   }
 }
 
@@ -588,6 +651,7 @@ void mostrarMenu() {
   Serial.println("║    m   Una lectura                                       ║");
   Serial.println("║    v   Iniciar / detener lecturas cada 2 s               ║");
   Serial.println("║    k   Calibrar en aire limpio (10 s) y sugerir umbral   ║");
+  Serial.println("║    f   Prueba de falsos positivos (900 lecturas, 30 min) ║");
   Serial.println("║    u   Cambiar umbral, ej: u1300                         ║");
   Serial.println("║                                                          ║");
   Serial.println("║    q   Detener la prueba de ciclos                       ║");
@@ -704,6 +768,21 @@ void leerComandos() {
     pruebaAire = !pruebaAire;
     Serial.println(pruebaAire ? "[AIRE]    Lecturas cada 2 s INICIADAS (v para detener)"
                               : "[AIRE]    Lecturas DETENIDAS");
+  } else if (c == 'f') {
+    if (pruebaFP) {
+      Serial.println("[PRUEBA]  Prueba de falsos positivos detenida antes de terminar");
+      reporteFP();
+    } else {
+      pruebaFP = true;
+      fpLecturas = fpSobreUmbral = fpAlarmas = fpMax = 0;
+      fpMin = 9999;
+      fpSuma = 0;
+      linea();
+      Serial.printf("[PRUEBA]  Falsos positivos: %d lecturas en aire limpio (~%d min)\n", FP_TOTAL, FP_TOTAL * (T_AIRE / 1000) / 60);
+      Serial.println("          No acercar alcohol ni humo. f otra vez para detener");
+      if (millis() < T_PRECALENTAR) Serial.println("[PRUEBA]  El sensor se esta calentando: empieza a contar cuando termine");
+      linea();
+    }
   } else if (c == 'k') {
     calibrarAire();
   } else if (c == 'u') {
@@ -781,9 +860,14 @@ void loop() {
   }
 
   revisarAire();    // MQ135
+  alarmaAire();     // LED rojo 3 s si / 3 s no con aire malo
 
-  // LED rojo encendido si no hay red (no se puede abrir desde la pagina)
-  if (!solenoideActivo && !alertaActiva) digitalWrite(LED_ROJO, redLista ? LOW : HIGH);
+  // LED rojo: primero la alerta de acceso denegado, despues el aire malo,
+  // y si no, encendido solo cuando no hay red
+  if (!alertaActiva) {
+    if (aireMalo) digitalWrite(LED_ROJO, ledAireEncendido ? HIGH : LOW);
+    else if (!solenoideActivo) digitalWrite(LED_ROJO, redLista ? LOW : HIGH);
+  }
 
   // despues de T_ROTAR desde la primera lectura se cambia el codigo.
   // No se cambia de inmediato porque el iPhone puede leer la etiqueta
